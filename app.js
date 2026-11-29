@@ -126,7 +126,7 @@ function dueLabel(due) {
 
 function esc(s) { return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
-function taskHTML(x, { swipe = true, showList = true } = {}) {
+function taskHTML(x, { swipe = true, showList = true, move = false } = {}) {
   const t = todayStr();
   const list = state.lists.find(l => l.id === x.list);
   const meta = [];
@@ -137,29 +137,62 @@ function taskHTML(x, { swipe = true, showList = true } = {}) {
     <div class="task ${x.done ? 'done' : ''} ${justDone === x.id ? 'pop' : ''} ${justAdded === x.id ? 'enter' : ''}" data-id="${x.id}" data-prio="${x.prio || 0}">
       <button class="check" aria-label="${x.done ? 'Вернуть' : 'Выполнено'}"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></button>
       <div class="task-body"><div class="task-title">${esc(x.title)}</div>${meta.length ? `<div class="task-meta">${meta.join('')}</div>` : ''}</div>
+      ${move ? `<button class="move-btn" aria-label="Действия">${ICON_MOVE}</button>` : ''}
     </div></div>`;
 }
+
+const LAYOUT_KEY = 'todo.layout', COLLAPSE_KEY = 'todo.collapsed';
+let layout = 'stack';
+let collapsed = ['__done'];
+try { layout = localStorage.getItem(LAYOUT_KEY) || 'stack'; } catch (e) {}
+try { collapsed = JSON.parse(localStorage.getItem(COLLAPSE_KEY)) || ['__done']; } catch (e) {}
+function setLayout(l) { layout = l; try { localStorage.setItem(LAYOUT_KEY, l); } catch (e) {} render(); }
+function toggleCollapse(id) {
+  collapsed = collapsed.includes(id) ? collapsed.filter(c => c !== id) : [...collapsed, id];
+  try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsed)); } catch (e) {}
+  render();
+}
+const ICON_STACK = '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="5" rx="1.5"/><rect x="4" y="11" width="16" height="4" rx="1.5"/><rect x="4" y="17" width="16" height="3" rx="1.5"/></svg>';
+const ICON_COLS = '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/></svg>';
+const ICON_MOVE = '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>';
+const ICON_CHEV = '<svg viewBox="0 0 24 24" class="chev"><path d="M6 9l6 6 6-6"/></svg>';
+let addingCol = null; // колонка, в которой открыто поле «+ Добавить»
 
 const byOrder = (a, b) => (a.order ?? a.created) - (b.order ?? b.created);
 let boardCol = 0; // индекс видимой колонки
 function renderBoard() {
-  const prevScroll = $('board') ? $('board').scrollLeft : null;
+  const old = $('board');
+  const prevScroll = old ? [old.scrollLeft, old.scrollTop] : null;
+  const stack = layout === 'stack';
+  const head = (id, name, n, editable) => `<div class="col-head" ${stack ? `data-collapse="${id}"` : ''}>
+      <span class="col-dot"></span><span class="col-name">${esc(name)}</span><span class="col-count">${n}</span>
+      ${editable ? `<button class="col-menu" data-edit-col="${id}" aria-label="Настроить колонку">${ICON_MOVE}</button>` : ''}
+      ${stack ? ICON_CHEV : ''}</div>`;
   const cols = state.columns.map((c, i) => {
     const items = state.tasks.filter(x => !x.done && x.col === c.id).sort(byOrder);
-    return `<section class="col" data-col="${c.id}" style="--c:var(--c${i % 6})">
-      <button class="col-head" data-edit-col="${c.id}"><span class="col-dot"></span><span class="col-name">${esc(c.name)}</span><span class="col-count">${items.length}</span></button>
-      <div class="col-body">${items.map(x => taskHTML(x, { swipe: false })).join('') || '<div class="col-empty">Перетащите сюда задачу</div>'}</div>
+    const isC = stack && collapsed.includes(c.id);
+    return `<section class="col ${isC ? 'collapsed' : ''}" data-col="${c.id}" style="--c:var(--c${i % 6})">
+      ${head(c.id, c.name, items.length, true)}
+      <div class="col-body">${items.map(x => taskHTML(x, { swipe: false, move: true })).join('')}
+        ${addingCol === c.id
+          ? `<form class="col-new" data-add-col="${c.id}"><input placeholder="Что нужно сделать?" maxlength="300" enterkeyhint="done"><button aria-label="Добавить"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></button></form>`
+          : `<button class="col-add-task" data-open-add="${c.id}">+ Добавить задачу</button>`}
+      </div>
     </section>`;
   });
   const done = state.tasks.filter(x => x.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
-  cols.push(`<section class="col col-done" data-col="__done" style="--c:var(--done)">
-      <div class="col-head"><span class="col-dot"></span><span class="col-name">Готово</span><span class="col-count">${done.length}</span></div>
-      <div class="col-body">${done.map(x => taskHTML(x, { swipe: false })).join('') || '<div class="col-empty">Выполненные задачи</div>'}</div>
+  cols.push(`<section class="col col-done ${stack && collapsed.includes('__done') ? 'collapsed' : ''}" data-col="__done" style="--c:var(--done)">
+      ${head('__done', 'Готово', done.length, false)}
+      <div class="col-body">${done.map(x => taskHTML(x, { swipe: false, move: true })).join('') || '<div class="col-empty">Перетащите сюда выполненное</div>'}</div>
     </section>`);
   cols.push(`<button class="col-add" id="addColBtn">+ Колонка</button>`);
-  listEl.innerHTML = `<div class="board" id="board">${cols.join('')}</div>`;
+  listEl.innerHTML = `<div class="board ${stack ? 'stack' : ''}" id="board">${cols.join('')}</div>`;
   const b = $('board');
-  if (prevScroll !== null) b.scrollLeft = prevScroll;
+  if (prevScroll) { b.scrollLeft = prevScroll[0]; b.scrollTop = prevScroll[1]; }
+  const inp = b.querySelector('.col-new input');
+  if (inp) inp.focus({ preventScroll: true });
+  $('layoutBtn').innerHTML = stack ? ICON_COLS : ICON_STACK;
+  $('layoutBtn').setAttribute('aria-label', stack ? 'Показать колонками' : 'Показать списком');
   b.addEventListener('scroll', updateBoardCol, { passive: true });
   const tabCols = [...state.columns.map((c, i) => ({ id: c.id, name: c.name, c: `var(--c${i % 6})`, n: state.tasks.filter(x => !x.done && x.col === c.id).length })),
     { id: '__done', name: 'Готово', c: 'var(--done)', n: done.length }];
@@ -170,6 +203,7 @@ function renderBoard() {
 function updateBoardCol() {
   const b = $('board');
   if (!b) return;
+  if (layout === 'stack') { $('addInput').placeholder = `Новая задача в «${state.columns[0].name}»…`; boardCol = 0; return; }
   const cols = [...b.querySelectorAll('.col')];
   const mid = b.scrollLeft + b.clientWidth / 2;
   let best = 0, bd = Infinity;
@@ -187,7 +221,8 @@ function render() {
   $('viewTitle').textContent = query ? 'Поиск' : viewName(current);
   const isBoard = current === 'board' && !query;
   listEl.classList.toggle('is-board', isBoard);
-  $('tabs').hidden = !isBoard;
+  $('tabs').hidden = !isBoard || layout === 'stack';
+  $('layoutBtn').hidden = !isBoard;
   if (isBoard) { renderBoard(); renderNav(); return; }
   $('addInput').placeholder = 'Новая задача…';
   const groups = tasksFor(current).filter(g => g.items.length);
@@ -252,11 +287,11 @@ function renderNav() {
 }
 
 // ---------- Действия ----------
-function addTask(title) {
+function addTask(title, toCol) {
   title = title.trim();
   if (!title) return;
   const isList = state.lists.some(l => l.id === current);
-  const col = current === 'board' && !query ? state.columns[boardCol].id : defaultCol();
+  const col = toCol || (current === 'board' && !query ? state.columns[boardCol].id : defaultCol());
   const orders = state.tasks.filter(x => x.col === col).map(x => x.order ?? x.created);
   state.tasks.push({
     id: uid(), title, note: '', done: false, prio: col === 'imp' ? 3 : 0,
@@ -439,8 +474,13 @@ $('addForm').addEventListener('submit', e => {
 listEl.addEventListener('click', e => {
   const head = e.target.closest('[data-edit-col]');
   if (head) { openListDialog(head.dataset.editCol, 'col'); return; }
+  const openAdd = e.target.closest('[data-open-add]');
+  if (openAdd) { addingCol = openAdd.dataset.openAdd; render(); return; }
+  const coll = e.target.closest('[data-collapse]');
+  if (coll) { toggleCollapse(coll.dataset.collapse); return; }
   const task = e.target.closest('.task');
   if (!task || task.dataset.swiped) return;
+  if (e.target.closest('.move-btn')) { openSheet(task.dataset.id); return; }
   if (e.target.closest('.check')) toggle(task.dataset.id);
   else if (e.target.closest('.task-body')) openEditor(task.dataset.id);
 });
@@ -489,12 +529,62 @@ $('tabs').addEventListener('click', e => {
   if (col) b.scrollTo({ left: col.offsetLeft - 16, behavior: 'smooth' });
 });
 
+// Поле добавления внутри колонки
+listEl.addEventListener('submit', e => {
+  const f = e.target.closest('[data-add-col]');
+  if (!f) return;
+  e.preventDefault();
+  const v = f.querySelector('input').value;
+  if (v.trim()) addTask(v, f.dataset.addCol); // поле остаётся открытым для следующей задачи
+  else { addingCol = null; render(); }
+});
+listEl.addEventListener('focusout', e => {
+  const f = e.target.closest && e.target.closest('[data-add-col]');
+  if (!f) return;
+  setTimeout(() => {
+    if (addingCol && !f.contains(document.activeElement) && !f.querySelector('input').value.trim()) { addingCol = null; render(); }
+  }, 150);
+});
+$('layoutBtn').onclick = () => setLayout(layout === 'stack' ? 'cols' : 'stack');
+
+// ---------- Быстрые действия ----------
+let sheetId = null;
+function openSheet(id) {
+  const x = state.tasks.find(t => t.id === id);
+  if (!x) return;
+  sheetId = id;
+  $('sheetTitle').textContent = x.title;
+  const cur = x.done ? '__done' : x.col;
+  $('sheetCols').innerHTML = [...state.columns.map((c, i) => ({ id: c.id, name: c.name, c: `var(--c${i % 6})` })), { id: '__done', name: 'Готово', c: 'var(--done)' }]
+    .map(c => `<button class="sheet-col ${c.id === cur ? 'current' : ''}" data-to="${c.id}" style="--c:${c.c}"><span class="col-dot"></span>${esc(c.name)}</button>`).join('');
+  $('sheet').showModal();
+}
+$('sheetCols').addEventListener('click', e => {
+  const b = e.target.closest('[data-to]');
+  if (!b) return;
+  const x = state.tasks.find(t => t.id === sheetId);
+  if (x) {
+    if (b.dataset.to === '__done') { if (!x.done) { x.done = true; x.doneAt = Date.now(); justDone = x.id; } }
+    else {
+      if (x.done) { x.done = false; x.doneAt = null; }
+      if (x.col !== b.dataset.to) { x.col = b.dataset.to; x.order = Date.now(); }
+    }
+    save();
+  }
+  $('sheet').close();
+  render(); justDone = null;
+  if (x) toast(`Перемещено в «${b.textContent.trim()}»`);
+});
+$('sheetEdit').onclick = () => { $('sheet').close(); openEditor(sheetId); };
+$('sheetDelete').onclick = () => { $('sheet').close(); removeTask(sheetId); };
+$('sheet').addEventListener('click', e => { if (e.target === $('sheet')) $('sheet').close(); });
+
 // ---------- Перетаскивание на доске ----------
 let drag = null;
 listEl.addEventListener('pointerdown', e => {
   if (!listEl.classList.contains('is-board') || e.button > 0) return;
   const task = e.target.closest('.task');
-  if (!task || e.target.closest('.check')) return;
+  if (!task || e.target.closest('.check') || e.target.closest('.move-btn')) return;
   const d = { el: task, id: task.dataset.id, x: e.clientX, y: e.clientY, started: false, pid: e.pointerId, mouse: e.pointerType === 'mouse' };
   d.timer = setTimeout(() => startDrag(d, d.x, d.y), 300);
   drag = d;
@@ -530,7 +620,11 @@ function autoScroll() {
   const b = $('board');
   if (b) {
     const edge = 40;
-    if (d.cx < edge) b.scrollLeft -= 10;
+    if (layout === 'stack') {
+      const r = b.getBoundingClientRect();
+      if (d.cy < r.top + 50) b.scrollTop -= 10;
+      else if (d.cy > r.bottom - 50) b.scrollTop += 10;
+    } else if (d.cx < edge) b.scrollLeft -= 10;
     else if (d.cx > window.innerWidth - edge) b.scrollLeft += 10;
     const body = d.col && d.col.querySelector('.col-body');
     if (body) {

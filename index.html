@@ -26,6 +26,7 @@
       <h1 id="viewTitle">Доска</h1>
       <div class="subtitle" id="subtitle"></div>
     </div>
+    <button class="icon-btn" id="layoutBtn" aria-label="Вид доски" hidden></button>
     <button class="icon-btn" id="searchBtn" aria-label="Поиск">
       <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
     </button>
@@ -114,6 +115,17 @@
         <button type="submit" class="primary" value="save">Сохранить</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Быстрые действия с задачей -->
+  <dialog id="sheet" class="sheet">
+    <div class="sheet-title" id="sheetTitle"></div>
+    <div class="sheet-label">Переместить в колонку</div>
+    <div class="sheet-cols" id="sheetCols"></div>
+    <div class="sheet-actions">
+      <button type="button" id="sheetEdit">Изменить</button>
+      <button type="button" id="sheetDelete" class="danger">Удалить</button>
+    </div>
   </dialog>
 
   <div class="toast" id="toast" hidden><span id="toastText"></span><button id="toastBtn">Отменить</button></div>
