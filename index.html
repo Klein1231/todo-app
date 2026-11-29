@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Мои задачи</title>
+  <meta name="description" content="Простой список задач, который работает без интернета">
+  <meta name="theme-color" content="#4f46e5">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Задачи">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <button class="icon-btn" id="menuBtn" aria-label="Меню">
+      <svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+    </button>
+    <h1 id="viewTitle">Сегодня</h1>
+    <button class="icon-btn" id="searchBtn" aria-label="Поиск">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+    </button>
+  </header>
+
+  <div class="searchbar" id="searchBar" hidden>
+    <input type="search" id="searchInput" placeholder="Поиск задач…" autocomplete="off">
+  </div>
+
+  <main id="list" class="list" aria-live="polite"></main>
+
+  <form class="composer" id="addForm" autocomplete="off">
+    <input id="addInput" type="text" placeholder="Новая задача…" enterkeyhint="done" maxlength="300">
+    <button type="submit" class="add-btn" aria-label="Добавить">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+  </form>
+
+  <!-- Боковое меню -->
+  <div class="scrim" id="scrim" hidden></div>
+  <nav class="drawer" id="drawer" aria-label="Списки">
+    <div class="drawer-head">Мои задачи</div>
+    <div id="viewsNav"></div>
+    <div class="drawer-sec">
+      <span>Мои списки</span>
+      <button class="link-btn" id="addListBtn">+ Новый</button>
+    </div>
+    <div id="listsNav"></div>
+    <div class="drawer-sec"><span>Настройки</span></div>
+    <button class="nav-item" id="themeBtn"><span class="dot"></span><span id="themeLabel">Тема: авто</span></button>
+    <button class="nav-item" id="exportBtn"><span class="dot"></span>Экспорт в файл</button>
+    <button class="nav-item" id="importBtn"><span class="dot"></span>Импорт из файла</button>
+    <input type="file" id="importFile" accept="application/json,.json" hidden>
+  </nav>
+
+  <!-- Редактор задачи -->
+  <dialog id="editor">
+    <form method="dialog" id="editForm">
+      <h2>Задача</h2>
+      <label>Название
+        <input id="edTitle" type="text" maxlength="300" required>
+      </label>
+      <label>Заметка
+        <textarea id="edNote" rows="3" maxlength="2000"></textarea>
+      </label>
+      <div class="row">
+        <label>Срок
+          <input id="edDue" type="date">
+        </label>
+        <label>Список
+          <select id="edList"></select>
+        </label>
+      </div>
+      <fieldset class="prio">
+        <legend>Приоритет</legend>
+        <label><input type="radio" name="prio" value="0"><span>Нет</span></label>
+        <label><input type="radio" name="prio" value="1"><span class="p1">Низкий</span></label>
+        <label><input type="radio" name="prio" value="2"><span class="p2">Средний</span></label>
+        <label><input type="radio" name="prio" value="3"><span class="p3">Высокий</span></label>
+      </fieldset>
+      <div class="actions">
+        <button type="button" class="danger" id="edDelete">Удалить</button>
+        <span class="spacer"></span>
+        <button type="button" id="edCancel">Отмена</button>
+        <button type="submit" class="primary" value="save">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Новый список -->
+  <dialog id="listDialog">
+    <form method="dialog" id="listForm">
+      <h2 id="listDialogTitle">Новый список</h2>
+      <label>Название
+        <input id="listName" type="text" maxlength="40" required>
+      </label>
+      <div class="actions">
+        <button type="button" class="danger" id="listDelete" hidden>Удалить список</button>
+        <span class="spacer"></span>
+        <button type="button" id="listCancel">Отмена</button>
+        <button type="submit" class="primary" value="save">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" hidden><span id="toastText"></span><button id="toastBtn">Отменить</button></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
