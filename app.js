@@ -1,5 +1,19 @@
 'use strict';
 
+// Защита от смешанных версий (новый app.js со старой страницей из кэша или наоборот):
+// если страница не та, один раз перезагружаемся без кэша.
+(function checkVersion() {
+  const need = ['layoutBtn', 'sheet', 'tabs', 'subtitle', 'edCol'];
+  const ok = need.every(id => document.getElementById(id));
+  if (ok) { try { sessionStorage.removeItem('todo.reloaded'); } catch (e) {} return; }
+  let tried = false;
+  try { tried = sessionStorage.getItem('todo.reloaded') === '1'; sessionStorage.setItem('todo.reloaded', '1'); } catch (e) {}
+  if (tried) return;
+  const go = () => location.reload();
+  if (window.caches) caches.keys().then(ks => Promise.all(ks.map(k => caches.delete(k)))).then(go, go); else go();
+  throw new Error('Обновление страницы…');
+})();
+
 // ---------- Хранилище ----------
 const KEY = 'todo.v1';
 const THEME_KEY = 'todo.theme';
@@ -732,7 +746,8 @@ $('importFile').addEventListener('change', async e => {
 
 // ---------- Офлайн ----------
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+    .then(r => r.update()).catch(() => {}));
 }
 
 // Обновлять «Сегодня» при возвращении в приложение на следующий день
