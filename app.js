@@ -134,7 +134,7 @@ function taskHTML(x, { swipe = true, showList = true } = {}) {
   if (list && showList) meta.push(`<span>${esc(list.name)}</span>`);
   if (x.note) meta.push(`<span>📝</span>`);
   return `<div class="task-wrap">${swipe ? '<div class="swipe-hint">Удалить</div>' : ''}
-    <div class="task ${x.done ? 'done' : ''}" data-id="${x.id}" data-prio="${x.prio || 0}">
+    <div class="task ${x.done ? 'done' : ''} ${justDone === x.id ? 'pop' : ''} ${justAdded === x.id ? 'enter' : ''}" data-id="${x.id}" data-prio="${x.prio || 0}">
       <button class="check" aria-label="${x.done ? 'Вернуть' : 'Выполнено'}"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></button>
       <div class="task-body"><div class="task-title">${esc(x.title)}</div>${meta.length ? `<div class="task-meta">${meta.join('')}</div>` : ''}</div>
     </div></div>`;
@@ -161,6 +161,9 @@ function renderBoard() {
   const b = $('board');
   if (prevScroll !== null) b.scrollLeft = prevScroll;
   b.addEventListener('scroll', updateBoardCol, { passive: true });
+  const tabCols = [...state.columns.map((c, i) => ({ id: c.id, name: c.name, c: `var(--c${i % 6})`, n: state.tasks.filter(x => !x.done && x.col === c.id).length })),
+    { id: '__done', name: 'Готово', c: 'var(--done)', n: done.length }];
+  $('tabs').innerHTML = tabCols.map((c, i) => `<button class="tab" data-tab="${i}" style="--c:${c.c}"><span class="col-dot"></span>${esc(c.name)}<span class="tab-n">${c.n}</span></button>`).join('');
   $('addColBtn').onclick = () => openListDialog(null, 'col');
   updateBoardCol();
 }
@@ -172,6 +175,11 @@ function updateBoardCol() {
   let best = 0, bd = Infinity;
   cols.forEach((c, i) => { const d = Math.abs(c.offsetLeft + c.offsetWidth / 2 - mid); if (d < bd) { bd = d; best = i; } });
   boardCol = Math.min(best, state.columns.length - 1);
+  $('tabs').querySelectorAll('.tab').forEach((t, i) => {
+    const on = i === Math.min(best, state.columns.length);
+    if (on && !t.classList.contains('active')) t.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+    t.classList.toggle('active', on);
+  });
   $('addInput').placeholder = `Новая задача в «${state.columns[boardCol].name}»…`;
 }
 
@@ -179,6 +187,7 @@ function render() {
   $('viewTitle').textContent = query ? 'Поиск' : viewName(current);
   const isBoard = current === 'board' && !query;
   listEl.classList.toggle('is-board', isBoard);
+  $('tabs').hidden = !isBoard;
   if (isBoard) { renderBoard(); renderNav(); return; }
   $('addInput').placeholder = 'Новая задача…';
   const groups = tasksFor(current).filter(g => g.items.length);
@@ -188,7 +197,8 @@ function render() {
       : current === 'done' ? ['Пока пусто', 'Выполненные задачи появятся здесь']
       : current === 'today' ? ['На сегодня всё', 'Добавьте задачу внизу экрана']
       : ['Список пуст', 'Добавьте первую задачу внизу экрана'];
-    listEl.innerHTML = `<div class="empty"><b>${msg[0]}</b>${msg[1]}</div>`;
+    const ico = query ? '🔍' : current === 'done' ? '🏆' : current === 'today' ? '☀️' : '📝';
+    listEl.innerHTML = `<div class="empty"><div class="empty-ico">${ico}</div><b>${msg[0]}</b>${msg[1]}</div>`;
   } else {
     listEl.innerHTML = groups.map(g => `
       ${g.title ? `<div class="group-title">${esc(g.title)}</div>` : ''}
@@ -197,7 +207,37 @@ function render() {
   renderNav();
 }
 
+const svg = p => `<svg viewBox="0 0 24 24">${p}</svg>`;
+const NAV_ICONS = {
+  board: svg('<rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/>'),
+  today: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>'),
+  all: svg('<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>'),
+  done: svg('<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>'),
+  list: svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
+};
+const DAYS = ['Воскресенье', 'Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'];
+const MONTHS_FULL = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+function renderHeader() {
+  const d = new Date();
+  const t = todayStr();
+  const todayTasks = state.tasks.filter(x => (x.due && x.due <= t && !x.done) || (x.done && x.doneAt && todayStr(new Date(x.doneAt)) === t));
+  const doneToday = todayTasks.filter(x => x.done).length;
+  const active = state.tasks.filter(x => !x.done).length;
+  let sub = `${DAYS[d.getDay()]}, ${d.getDate()} ${MONTHS_FULL[d.getMonth()]}`;
+  if (todayTasks.length) sub += ` · сегодня ${doneToday} из ${todayTasks.length}`;
+  else if (active) sub += ` · ${active} ${plural(active, 'задача', 'задачи', 'задач')}`;
+  $('subtitle').textContent = sub;
+  const pct = todayTasks.length ? doneToday / todayTasks.length : 0;
+  $('progressBar').style.width = (pct * 100) + '%';
+  $('progress').hidden = !todayTasks.length;
+}
+function plural(n, a, b, c) {
+  const m10 = n % 10, m100 = n % 100;
+  return m10 === 1 && m100 !== 11 ? a : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? b : c;
+}
+
 function renderNav() {
+  renderHeader();
   const t = todayStr();
   const counts = {
     board: state.tasks.filter(x => !x.done).length,
@@ -206,7 +246,7 @@ function renderNav() {
     done: state.tasks.filter(x => x.done).length,
   };
   const item = (id, name, count) =>
-    `<button class="nav-item ${current === id ? 'active' : ''}" data-view="${id}"><span class="dot"></span>${esc(name)}<span class="count">${count || ''}</span></button>`;
+    `<button class="nav-item ${current === id ? 'active' : ''}" data-view="${id}">${NAV_ICONS[id] || NAV_ICONS.list}${esc(name)}<span class="count">${count || ''}</span></button>`;
   $('viewsNav').innerHTML = VIEWS.map(v => item(v.id, v.name, counts[v.id])).join('');
   $('listsNav').innerHTML = state.lists.map(l => item(l.id, l.name, state.tasks.filter(x => x.list === l.id && !x.done).length)).join('');
 }
@@ -225,7 +265,9 @@ function addTask(title) {
     col, created: Date.now(),
     order: orders.length ? Math.max(...orders) + 1 : Date.now(),
   });
+  justAdded = state.tasks[state.tasks.length - 1].id;
   save(); render();
+  justAdded = null;
 }
 
 function toggle(id) {
@@ -233,10 +275,13 @@ function toggle(id) {
   if (!x) return;
   x.done = !x.done;
   x.doneAt = x.done ? Date.now() : null;
+  if (x.done && navigator.vibrate) navigator.vibrate(10);
+  justDone = x.done ? id : null;
   save(); render();
+  justDone = null;
 }
 
-let lastDeleted = null;
+let lastDeleted = null, justDone = null, justAdded = null;
 function removeTask(id) {
   const i = state.tasks.findIndex(x => x.id === id);
   if (i < 0) return;
@@ -435,6 +480,14 @@ function endSwipe() {
 }
 listEl.addEventListener('pointerup', endSwipe);
 listEl.addEventListener('pointercancel', endSwipe);
+
+$('tabs').addEventListener('click', e => {
+  const t = e.target.closest('[data-tab]');
+  const b = $('board');
+  if (!t || !b) return;
+  const col = b.querySelectorAll('.col')[t.dataset.tab];
+  if (col) b.scrollTo({ left: col.offsetLeft - 16, behavior: 'smooth' });
+});
 
 // ---------- Перетаскивание на доске ----------
 let drag = null;
