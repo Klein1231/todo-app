@@ -15,16 +15,31 @@ function load() {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const s = JSON.parse(raw);
-      if (Array.isArray(s.tasks) && Array.isArray(s.lists)) return s;
+      if (Array.isArray(s.tasks) && Array.isArray(s.lists)) return migrate(s);
     }
   } catch (e) { /* пусто или повреждено */ }
-  return {
+  return migrate({
     tasks: [],
     lists: [
       { id: uid(), name: 'Личное' },
       { id: uid(), name: 'Работа' },
     ],
-  };
+  });
+}
+const DEFAULT_COLUMNS = [
+  { id: 'imp', name: 'Важно' },
+  { id: 'doing', name: 'В процессе' },
+  { id: 'later', name: 'Потом' },
+];
+function migrate(s) {
+  if (!Array.isArray(s.columns) || !s.columns.length) s.columns = DEFAULT_COLUMNS.map(c => ({ ...c }));
+  for (const x of s.tasks) {
+    if (!s.columns.some(c => c.id === x.col)) x.col = (x.prio === 3 && s.columns.some(c => c.id === 'imp')) ? 'imp' : defaultCol(s);
+  }
+  return s;
+}
+function defaultCol(s = state) {
+  return (s.columns.find(c => c.id === 'later') || s.columns[s.columns.length - 1]).id;
 }
 let state = load();
 function save() {
@@ -33,11 +48,15 @@ function save() {
 
 // ---------- Представления ----------
 const VIEWS = [
+  { id: 'board', name: 'Доска' },
   { id: 'today', name: 'Сегодня' },
   { id: 'all', name: 'Все' },
   { id: 'done', name: 'Выполненные' },
 ];
-let current = 'today';
+const VIEW_KEY = 'todo.view';
+let current = 'board';
+try { current = localStorage.getItem(VIEW_KEY) || 'board'; } catch (e) {}
+function setView(v) { current = v; try { localStorage.setItem(VIEW_KEY, v); } catch (e) {} }
 let query = '';
 
 function viewName(id) {
@@ -107,8 +126,61 @@ function dueLabel(due) {
 
 function esc(s) { return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
+function taskHTML(x, { swipe = true, showList = true } = {}) {
+  const t = todayStr();
+  const list = state.lists.find(l => l.id === x.list);
+  const meta = [];
+  if (x.due) meta.push(`<span class="chip ${!x.done && x.due < t ? 'overdue' : ''}">${dueLabel(x.due)}</span>`);
+  if (list && showList) meta.push(`<span>${esc(list.name)}</span>`);
+  if (x.note) meta.push(`<span>📝</span>`);
+  return `<div class="task-wrap">${swipe ? '<div class="swipe-hint">Удалить</div>' : ''}
+    <div class="task ${x.done ? 'done' : ''}" data-id="${x.id}" data-prio="${x.prio || 0}">
+      <button class="check" aria-label="${x.done ? 'Вернуть' : 'Выполнено'}"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></button>
+      <div class="task-body"><div class="task-title">${esc(x.title)}</div>${meta.length ? `<div class="task-meta">${meta.join('')}</div>` : ''}</div>
+    </div></div>`;
+}
+
+const byOrder = (a, b) => (a.order ?? a.created) - (b.order ?? b.created);
+let boardCol = 0; // индекс видимой колонки
+function renderBoard() {
+  const prevScroll = $('board') ? $('board').scrollLeft : null;
+  const cols = state.columns.map((c, i) => {
+    const items = state.tasks.filter(x => !x.done && x.col === c.id).sort(byOrder);
+    return `<section class="col" data-col="${c.id}" style="--c:var(--c${i % 6})">
+      <button class="col-head" data-edit-col="${c.id}"><span class="col-dot"></span><span class="col-name">${esc(c.name)}</span><span class="col-count">${items.length}</span></button>
+      <div class="col-body">${items.map(x => taskHTML(x, { swipe: false })).join('') || '<div class="col-empty">Перетащите сюда задачу</div>'}</div>
+    </section>`;
+  });
+  const done = state.tasks.filter(x => x.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+  cols.push(`<section class="col col-done" data-col="__done" style="--c:var(--done)">
+      <div class="col-head"><span class="col-dot"></span><span class="col-name">Готово</span><span class="col-count">${done.length}</span></div>
+      <div class="col-body">${done.map(x => taskHTML(x, { swipe: false })).join('') || '<div class="col-empty">Выполненные задачи</div>'}</div>
+    </section>`);
+  cols.push(`<button class="col-add" id="addColBtn">+ Колонка</button>`);
+  listEl.innerHTML = `<div class="board" id="board">${cols.join('')}</div>`;
+  const b = $('board');
+  if (prevScroll !== null) b.scrollLeft = prevScroll;
+  b.addEventListener('scroll', updateBoardCol, { passive: true });
+  $('addColBtn').onclick = () => openListDialog(null, 'col');
+  updateBoardCol();
+}
+function updateBoardCol() {
+  const b = $('board');
+  if (!b) return;
+  const cols = [...b.querySelectorAll('.col')];
+  const mid = b.scrollLeft + b.clientWidth / 2;
+  let best = 0, bd = Infinity;
+  cols.forEach((c, i) => { const d = Math.abs(c.offsetLeft + c.offsetWidth / 2 - mid); if (d < bd) { bd = d; best = i; } });
+  boardCol = Math.min(best, state.columns.length - 1);
+  $('addInput').placeholder = `Новая задача в «${state.columns[boardCol].name}»…`;
+}
+
 function render() {
   $('viewTitle').textContent = query ? 'Поиск' : viewName(current);
+  const isBoard = current === 'board' && !query;
+  listEl.classList.toggle('is-board', isBoard);
+  if (isBoard) { renderBoard(); renderNav(); return; }
+  $('addInput').placeholder = 'Новая задача…';
   const groups = tasksFor(current).filter(g => g.items.length);
   const t = todayStr();
   if (!groups.length) {
@@ -120,18 +192,7 @@ function render() {
   } else {
     listEl.innerHTML = groups.map(g => `
       ${g.title ? `<div class="group-title">${esc(g.title)}</div>` : ''}
-      ${g.items.map(x => {
-        const list = state.lists.find(l => l.id === x.list);
-        const meta = [];
-        if (x.due) meta.push(`<span class="chip ${!x.done && x.due < t ? 'overdue' : ''}">${dueLabel(x.due)}</span>`);
-        if (list && current !== x.list && current !== 'all') meta.push(`<span>${esc(list.name)}</span>`);
-        if (x.note) meta.push(`<span>📝</span>`);
-        return `<div class="task-wrap"><div class="swipe-hint">Удалить</div>
-          <div class="task ${x.done ? 'done' : ''}" data-id="${x.id}" data-prio="${x.prio || 0}">
-            <button class="check" aria-label="${x.done ? 'Вернуть' : 'Выполнено'}"><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></button>
-            <div class="task-body"><div class="task-title">${esc(x.title)}</div>${meta.length ? `<div class="task-meta">${meta.join('')}</div>` : ''}</div>
-          </div></div>`;
-      }).join('')}`).join('');
+      ${g.items.map(x => taskHTML(x, { showList: current !== x.list && current !== 'all' })).join('')}`).join('');
   }
   renderNav();
 }
@@ -139,6 +200,7 @@ function render() {
 function renderNav() {
   const t = todayStr();
   const counts = {
+    board: state.tasks.filter(x => !x.done).length,
     today: state.tasks.filter(x => !x.done && x.due && x.due <= t).length,
     all: state.tasks.filter(x => !x.done).length,
     done: state.tasks.filter(x => x.done).length,
@@ -154,11 +216,14 @@ function addTask(title) {
   title = title.trim();
   if (!title) return;
   const isList = state.lists.some(l => l.id === current);
+  const col = current === 'board' && !query ? state.columns[boardCol].id : defaultCol();
+  const orders = state.tasks.filter(x => x.col === col).map(x => x.order ?? x.created);
   state.tasks.push({
-    id: uid(), title, note: '', done: false, prio: 0,
+    id: uid(), title, note: '', done: false, prio: col === 'imp' ? 3 : 0,
     due: current === 'today' ? todayStr() : '',
     list: isList ? current : '',
-    created: Date.now(),
+    col, created: Date.now(),
+    order: orders.length ? Math.max(...orders) + 1 : Date.now(),
   });
   save(); render();
 }
@@ -206,6 +271,8 @@ function openEditor(id) {
   $('edDue').value = x.due || '';
   $('edList').innerHTML = `<option value="">Без списка</option>` + state.lists.map(l => `<option value="${l.id}">${esc(l.name)}</option>`).join('');
   $('edList').value = state.lists.some(l => l.id === x.list) ? x.list : '';
+  $('edCol').innerHTML = state.columns.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  $('edCol').value = x.col;
   document.querySelector(`input[name="prio"][value="${x.prio || 0}"]`).checked = true;
   $('editor').showModal();
 }
@@ -216,6 +283,7 @@ $('editForm').addEventListener('submit', () => {
   x.note = $('edNote').value.trim();
   x.due = $('edDue').value;
   x.list = $('edList').value;
+  if (x.col !== $('edCol').value) { x.col = $('edCol').value; x.order = Date.now(); }
   x.prio = Number(document.querySelector('input[name="prio"]:checked').value);
   save(); render();
 });
@@ -223,24 +291,35 @@ $('edCancel').onclick = () => $('editor').close();
 $('edDelete').onclick = () => { $('editor').close(); removeTask(editingId); };
 
 // ---------- Списки ----------
-let editingList = null;
-function openListDialog(id) {
+let editingList = null, dialogMode = 'list';
+function openListDialog(id, mode = 'list') {
+  dialogMode = mode;
   editingList = id || null;
-  const l = state.lists.find(l => l.id === id);
-  $('listDialogTitle').textContent = l ? 'Список' : 'Новый список';
+  const arr = mode === 'col' ? state.columns : state.lists;
+  const l = arr.find(l => l.id === id);
+  $('listDialogTitle').textContent = mode === 'col' ? (l ? 'Колонка' : 'Новая колонка') : (l ? 'Список' : 'Новый список');
   $('listName').value = l ? l.name : '';
-  $('listDelete').hidden = !l;
+  $('listDelete').textContent = mode === 'col' ? 'Удалить колонку' : 'Удалить список';
+  $('listDelete').hidden = !l || (mode === 'col' && state.columns.length < 2);
   $('listDialog').showModal();
 }
 $('listForm').addEventListener('submit', () => {
   const name = $('listName').value.trim();
   if (!name) return;
-  if (editingList) {
+  if (dialogMode === 'col') {
+    if (editingList) state.columns.find(c => c.id === editingList).name = name;
+    else {
+      state.columns.push({ id: uid(), name });
+      save(); render();
+      const b = $('board'); if (b) b.scrollTo({ left: b.scrollWidth, behavior: 'smooth' });
+      return;
+    }
+  } else if (editingList) {
     state.lists.find(l => l.id === editingList).name = name;
   } else {
     const l = { id: uid(), name };
     state.lists.push(l);
-    current = l.id;
+    setView(l.id);
     closeDrawer();
   }
   save(); render();
@@ -248,11 +327,20 @@ $('listForm').addEventListener('submit', () => {
 $('listCancel').onclick = () => $('listDialog').close();
 $('listDelete').onclick = () => {
   const id = editingList;
+  if (dialogMode === 'col') {
+    const rest = state.columns.filter(c => c.id !== id);
+    const n = state.tasks.filter(x => x.col === id && !x.done).length;
+    if (n && !confirm(`Задачи из этой колонки (${n}) перейдут в «${rest[0].name}». Удалить колонку?`)) return;
+    state.tasks.forEach(x => { if (x.col === id) x.col = rest[0].id; });
+    state.columns = rest;
+    $('listDialog').close(); save(); render();
+    return;
+  }
   const n = state.tasks.filter(x => x.list === id).length;
   if (n && !confirm(`В списке ${n} задач(и). Удалить вместе с ними?`)) return;
   state.tasks = state.tasks.filter(x => x.list !== id);
   state.lists = state.lists.filter(l => l.id !== id);
-  if (current === id) current = 'all';
+  if (current === id) setView('all');
   $('listDialog').close();
   save(); render();
 };
@@ -268,7 +356,7 @@ let pressTimer = null, longPressed = false;
 $('drawer').addEventListener('click', e => {
   const b = e.target.closest('[data-view]');
   if (!b || longPressed) { longPressed = false; return; }
-  current = b.dataset.view;
+  setView(b.dataset.view);
   query = ''; $('searchInput').value = ''; $('searchBar').hidden = true;
   closeDrawer(); render();
 });
@@ -304,6 +392,8 @@ $('addForm').addEventListener('submit', e => {
 
 // ---------- Клики и свайпы по задачам ----------
 listEl.addEventListener('click', e => {
+  const head = e.target.closest('[data-edit-col]');
+  if (head) { openListDialog(head.dataset.editCol, 'col'); return; }
   const task = e.target.closest('.task');
   if (!task || task.dataset.swiped) return;
   if (e.target.closest('.check')) toggle(task.dataset.id);
@@ -313,7 +403,7 @@ listEl.addEventListener('click', e => {
 let sw = null;
 listEl.addEventListener('pointerdown', e => {
   const task = e.target.closest('.task');
-  if (!task || e.target.closest('.check')) return;
+  if (!task || e.target.closest('.check') || listEl.classList.contains('is-board')) return;
   sw = { el: task, x: e.clientX, y: e.clientY, dx: 0, active: false };
   delete task.dataset.swiped;
 });
@@ -345,6 +435,112 @@ function endSwipe() {
 }
 listEl.addEventListener('pointerup', endSwipe);
 listEl.addEventListener('pointercancel', endSwipe);
+
+// ---------- Перетаскивание на доске ----------
+let drag = null;
+listEl.addEventListener('pointerdown', e => {
+  if (!listEl.classList.contains('is-board') || e.button > 0) return;
+  const task = e.target.closest('.task');
+  if (!task || e.target.closest('.check')) return;
+  const d = { el: task, id: task.dataset.id, x: e.clientX, y: e.clientY, started: false, pid: e.pointerId, mouse: e.pointerType === 'mouse' };
+  d.timer = setTimeout(() => startDrag(d, d.x, d.y), 300);
+  drag = d;
+});
+function startDrag(d, x, y) {
+  if (drag !== d || d.started) return;
+  d.started = true;
+  const r = d.el.getBoundingClientRect();
+  d.offX = d.x - r.left; d.offY = d.y - r.top;
+  d.ghost = d.el.cloneNode(true);
+  d.ghost.classList.add('ghost');
+  d.ghost.style.width = r.width + 'px';
+  document.body.appendChild(d.ghost);
+  d.el.classList.add('lifted');
+  document.body.classList.add('dragging-task');
+  if (navigator.vibrate) navigator.vibrate(15);
+  moveGhost(x, y);
+  d.raf = requestAnimationFrame(autoScroll);
+}
+function moveGhost(x, y) {
+  const d = drag;
+  d.cx = x; d.cy = y;
+  d.ghost.style.transform = `translate(${x - d.offX}px, ${y - d.offY}px) rotate(2deg)`;
+  const under = document.elementFromPoint(x, y);
+  const col = under && under.closest('.col');
+  document.querySelectorAll('.col.drop').forEach(c => c !== col && c.classList.remove('drop'));
+  if (col) col.classList.add('drop');
+  d.col = col;
+}
+function autoScroll() {
+  const d = drag;
+  if (!d || !d.started) return;
+  const b = $('board');
+  if (b) {
+    const edge = 40;
+    if (d.cx < edge) b.scrollLeft -= 10;
+    else if (d.cx > window.innerWidth - edge) b.scrollLeft += 10;
+    const body = d.col && d.col.querySelector('.col-body');
+    if (body) {
+      const r = body.getBoundingClientRect();
+      if (d.cy < r.top + 30) body.scrollTop -= 8;
+      else if (d.cy > r.bottom - 30) body.scrollTop += 8;
+    }
+  }
+  d.raf = requestAnimationFrame(autoScroll);
+}
+document.addEventListener('pointermove', e => {
+  const d = drag;
+  if (!d || e.pointerId !== d.pid) return;
+  if (!d.started) {
+    const dist = Math.hypot(e.clientX - d.x, e.clientY - d.y);
+    if (dist > 8) {
+      if (d.mouse) startDrag(d, e.clientX, e.clientY);
+      else { clearTimeout(d.timer); drag = null; return; } // это прокрутка
+    }
+    return;
+  }
+  e.preventDefault();
+  moveGhost(e.clientX, e.clientY);
+});
+document.addEventListener('touchmove', e => { if (drag && drag.started) e.preventDefault(); }, { passive: false });
+function endDrag(e) {
+  const d = drag;
+  if (!d || (e && e.pointerId !== d.pid)) return;
+  clearTimeout(d.timer);
+  drag = null;
+  if (!d.started) return;
+  cancelAnimationFrame(d.raf);
+  d.ghost.remove();
+  document.body.classList.remove('dragging-task');
+  document.querySelectorAll('.col.drop').forEach(c => c.classList.remove('drop'));
+  d.el.dataset.swiped = '1';
+  setTimeout(() => { d.el.classList.remove('lifted'); delete d.el.dataset.swiped; }, 50);
+  if (d.col && e && e.type === 'pointerup') dropTask(d.id, d.col, d.cy);
+}
+document.addEventListener('pointerup', endDrag);
+document.addEventListener('pointercancel', endDrag);
+listEl.addEventListener('contextmenu', e => { if (listEl.classList.contains('is-board') && e.target.closest('.task')) e.preventDefault(); });
+
+function dropTask(id, colEl, y) {
+  const x = state.tasks.find(t => t.id === id);
+  if (!x) return;
+  const colId = colEl.dataset.col;
+  if (colId === '__done') {
+    if (!x.done) { x.done = true; x.doneAt = Date.now(); }
+    save(); render(); return;
+  }
+  if (x.done) { x.done = false; x.doneAt = null; }
+  x.col = colId;
+  // порядок: куда отпустили внутри колонки
+  const ids = [...colEl.querySelectorAll('.task')].filter(t => t.dataset.id !== id)
+    .filter(t => !t.classList.contains('done'));
+  let idx = ids.findIndex(t => { const r = t.getBoundingClientRect(); return y < r.top + r.height / 2; });
+  if (idx < 0) idx = ids.length;
+  const order = ids.map(t => t.dataset.id);
+  order.splice(idx, 0, id);
+  order.forEach((tid, i) => { const t = state.tasks.find(t => t.id === tid); if (t) t.order = i; });
+  save(); render();
+}
 
 // ---------- Тема ----------
 const THEMES = ['auto', 'light', 'dark'];
@@ -382,7 +578,7 @@ $('importFile').addEventListener('change', async e => {
     const s = JSON.parse(await f.text());
     if (!Array.isArray(s.tasks) || !Array.isArray(s.lists)) throw new Error();
     if (!confirm(`Заменить текущие задачи на ${s.tasks.length} задач из файла?`)) return;
-    state = s; current = 'all'; save(); closeDrawer(); render();
+    state = migrate(s); setView('board'); save(); closeDrawer(); render();
     toast('Задачи загружены');
   } catch (err) { toast('Это не файл с задачами'); }
 });
